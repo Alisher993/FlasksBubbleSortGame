@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bubble Flask Puzzle</title>
+<style>
+  body {
+    margin:0;
+    font-family: system-ui, sans-serif;
+    background: linear-gradient(135deg,#0f172a,#1e293b);
+    color:white;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+  }
+
+  h1 { margin:20px 0 5px; }
+
+  #level { opacity:0.85; margin-bottom:6px; }
+
+  #stats { opacity:0.7; font-size:14px; margin-bottom:10px; }
+
+  #game {
+    display:flex;
+    gap:20px;
+    flex-wrap:wrap;
+    justify-content:center;
+    margin-top:10px;
+  }
+
+  .flask {
+    width:70px;
+    height:240px;
+    border:3px solid #94a3b8;
+    border-radius:20px 20px 10px 10px;
+    display:flex;
+    flex-direction:column-reverse;
+    align-items:center;
+    padding:6px 4px;
+    cursor:pointer;
+    transition:0.25s;
+    box-sizing:border-box;
+    overflow:hidden;
+  }
+
+  .flask.selected {
+    border-color:#22d3ee;
+    transform:scale(1.05);
+  }
+
+  .flask.valid {
+    border-color:#22c55e;
+    box-shadow:0 0 12px rgba(34,197,94,0.6);
+  }
+
+  .flask.hint {
+    border-color:yellow;
+    box-shadow:0 0 15px rgba(255,255,0,0.8);
+  }
+
+  /* locked completed flask */
+  .flask.locked {
+    border-color:#64748b;
+    opacity:0.6;
+    cursor:not-allowed;
+    filter:grayscale(0.3);
+  }
+
+  .flask.clearing {
+    animation: popOut 0.45s ease forwards;
+  }
+
+  @keyframes popOut {
+    0% { transform: scale(1); opacity: 1; }
+    60% { transform: scale(1.15); }
+    100% { transform: scale(0.95); opacity: 1; }
+  }
+
+  .bubble {
+    width:90%;
+    border-radius:999px;
+    margin:2px 0;
+    flex:0 0 auto;
+    box-shadow: inset 0 0 4px rgba(0,0,0,0.25);
+  }
+
+  #controls { margin-top:20px; }
+
+  button {
+    padding:10px 15px;
+    margin:5px;
+    border:none;
+    border-radius:10px;
+    background:#22d3ee;
+    color:black;
+    font-weight:bold;
+    cursor:pointer;
+  }
+
+  button:hover { opacity:0.8; }
+
+  #winModal {
+    position:fixed;
+    top:0;
+    left:0;
+    width:100%;
+    height:100%;
+    background:rgba(0,0,0,0.7);
+    display:none;
+    align-items:center;
+    justify-content:center;
+  }
+
+  #winBox {
+    background:#0f172a;
+    border:2px solid #22d3ee;
+    padding:30px;
+    border-radius:20px;
+    text-align:center;
+    width:300px;
+  }
+</style>
+</head>
+<body>
+
+<h1>🧪 Bubble Flask Puzzle</h1>
+<div id="level">Level: 1</div>
+<div id="stats"></div>
+
+<div id="game"></div>
+
+<div id="controls">
+  <button onclick="newGame(currentLevel)">Restart</button>
+  <button onclick="undo()">Undo</button>
+  <button onclick="showHint()">Hint</button>
+</div>
+
+<div id="winModal">
+  <div id="winBox">
+    <h2>🎉 You Won!</h2>
+    <p>Next level is harder 😈</p>
+    <button onclick="nextLevel()">Next Level</button>
+  </div>
+</div>
+
+<script>
+const COLORS = ["#ef4444","#22c55e","#3b82f6","#eab308","#a855f7","#f97316","#14b8a6","#f43f5e"];
+
+let flasks = [];
+let selected = null;
+let history = [];
+let gameWon = false;
+let currentLevel = 1;
+let CAPACITY = 4;
+let hintMove = null;
+let clearing = [];
+let locked = [];
+
+function updateStats() {
+  document.getElementById("stats").innerText =
+    `Capacity: ${CAPACITY} | Colors: ${Math.min(3 + Math.floor(currentLevel/2), COLORS.length)}`;
+}
+
+function isUniformFull(flask) {
+  return flask.length === CAPACITY && flask.every(c => c === flask[0]);
+}
+
+function newGame(level = 1) {
+  flasks = [];
+  history = [];
+  selected = null;
+  gameWon = false;
+  hintMove = null;
+  clearing = [];
+  locked = [];
+
+  currentLevel = level;
+
+  CAPACITY = 4 + Math.floor((level - 1) / 3);
+  if (CAPACITY > 7) CAPACITY = 7;
+
+  document.getElementById("level").innerText = "Level: " + level;
+
+  const colorCount = Math.min(3 + Math.floor(level / 2), COLORS.length);
+  const flaskCount = colorCount + 2;
+
+  let colors = COLORS.slice(0, colorCount);
+  let bubbles = [];
+
+  colors.forEach(c => {
+    for (let i = 0; i < CAPACITY; i++) bubbles.push(c);
+  });
+
+  shuffle(bubbles);
+
+  for (let i = 0; i < flaskCount; i++) {
+    flasks.push([]);
+    clearing.push(false);
+    locked.push(false);
+  }
+
+  let i = 0;
+  for (let f = 0; f < colorCount; f++) {
+    while (flasks[f].length < CAPACITY && i < bubbles.length) {
+      flasks[f].push(bubbles[i++]);
+    }
+  }
+
+  updateLocked();
+  updateStats();
+  render();
+  hideWin();
+}
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+}
+
+function calcBubbleHeight() {
+  const usable = 228;
+  const gap = 4;
+  return (usable - (CAPACITY - 1) * gap) / CAPACITY;
+}
+
+function updateLocked() {
+  for (let i = 0; i < flasks.length; i++) {
+    locked[i] = isUniformFull(flasks[i]);
+  }
+}
+
+function isValidMove(from, to) {
+  if (from === to) return false;
+  if (locked[from] || locked[to]) return false;
+  if (flasks[from].length === 0) return false;
+  if (flasks[to].length === CAPACITY) return false;
+
+  const color = flasks[from][flasks[from].length - 1];
+  const targetTop = flasks[to][flasks[to].length - 1];
+
+  return flasks[to].length === 0 || targetTop === color;
+}
+
+function move(from, to) {
+  if (from === to) return;
+  if (locked[from] || locked[to]) return;
+
+  const fromFlask = flasks[from];
+  const toFlask = flasks[to];
+
+  if (fromFlask.length === 0) return;
+  if (toFlask.length === CAPACITY) return;
+
+  const color = fromFlask[fromFlask.length - 1];
+
+  if (toFlask.length === 0 || toFlask[toFlask.length - 1] === color) {
+    history.push(JSON.stringify({flasks, hintMove, clearing, locked}));
+
+    while (
+      fromFlask.length > 0 &&
+      fromFlask[fromFlask.length - 1] === color &&
+      toFlask.length < CAPACITY
+    ) {
+      toFlask.push(fromFlask.pop());
+    }
+
+    hintMove = null;
+
+    updateLocked();
+  }
+}
+
+function render() {
+  const game = document.getElementById("game");
+  game.innerHTML = "";
+
+  const bubbleH = calcBubbleHeight();
+
+  flasks.forEach((flask, i) => {
+    const div = document.createElement("div");
+
+    let cls = "flask";
+
+    if (locked[i]) cls += " locked";
+    if (selected === i) cls += " selected";
+    if (selected !== null && isValidMove(selected, i)) cls += " valid";
+    if (hintMove && (hintMove.from === i || hintMove.to === i)) cls += " hint";
+
+    div.className = cls;
+
+    flask.forEach(color => {
+      const b = document.createElement("div");
+      b.className = "bubble";
+      b.style.background = color;
+      b.style.height = bubbleH + "px";
+      div.appendChild(b);
+    });
+
+    div.onclick = () => clickFlask(i);
+    game.appendChild(div);
+  });
+}
+
+function clickFlask(i) {
+  if (gameWon) return;
+  if (locked[i]) return;
+
+  if (selected === null) {
+    if (flasks[i].length === 0) return;
+    selected = i;
+  } else {
+    move(selected, i);
+    selected = null;
+  }
+
+  render();
+  checkWin();
+}
+
+function undo() {
+  if (history.length > 0) {
+    let prev = JSON.parse(history.pop());
+    flasks = prev.flasks;
+    hintMove = prev.hintMove;
+    clearing = prev.clearing;
+    locked = prev.locked;
+    render();
+  }
+}
+
+function checkWin() {
+  const win = flasks.every(f => 
+    f.length === 0 || (f.length === CAPACITY && f.every(c => c === f[0]))
+  );
+
+  if (win && !gameWon) {
+    gameWon = true;
+    document.getElementById("winModal").style.display = "flex";
+  }
+}
+
+function showHint() {
+  let best = null;
+
+  for (let i = 0; i < flasks.length; i++) {
+    for (let j = 0; j < flasks.length; j++) {
+      let sim = simulateMove(flasks, i, j);
+      if (sim) {
+        best = { from: i, to: j };
+        break;
+      }
+    }
+    if (best) break;
+  }
+
+  hintMove = best;
+  render();
+}
+
+function simulateMove(state, from, to) {
+  let copy = state.map(f => [...f]);
+
+  if (locked[from] || locked[to]) return null;
+
+  let fromF = copy[from];
+  let toF = copy[to];
+
+  const color = fromF[fromF.length - 1];
+
+  if (toF.length === CAPACITY) return null;
+
+  if (toF.length === 0 || toF[toF.length - 1] === color) {
+    while (
+      fromF.length > 0 &&
+      fromF[fromF.length - 1] === color &&
+      toF.length < CAPACITY
+    ) {
+      toF.push(fromF.pop());
+    }
+    return copy;
+  }
+
+  return null;
+}
+
+function hideWin() {
+  document.getElementById("winModal").style.display = "none";
+}
+
+function nextLevel() {
+  newGame(currentLevel + 1);
+}
+
+newGame(currentLevel);
+</script>
+</body>
+</html>
